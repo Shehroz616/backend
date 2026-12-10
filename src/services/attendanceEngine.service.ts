@@ -142,3 +142,10 @@ export function buildReport(parsed: ParsedSheet, employees: EmployeeLike[], rule
 
   return { month, year, records, unmatched, missingFromFile };
 }
+
+/** Re-applies rules to days that were saved earlier (only first/last punch matter to evaluateDay). */
+export function recalculateDays(days: DayResult[], rules: Rules): DayResult[] {
+  return days.map((d) =>
+    evaluateDay(d.date, [d.checkIn, d.checkOut].filter((t): t is string => !!t), rules)
+  );
+}

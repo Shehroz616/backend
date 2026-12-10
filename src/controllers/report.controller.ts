@@ -3,7 +3,13 @@ import { Employee } from "../models/Employee";
 import { Report } from "../models/Report";
 import { getSettings } from "../models/Settings";
 import { parseAttendanceFile } from "../services/excelParser.service";
-import { buildReport, Rules } from "../services/attendanceEngine.service";
+import {
+  buildReport,
+  recalculateDays,
+  summarize,
+  DayResult,
+  Rules,
+} from "../services/attendanceEngine.service";
 import { ApiError } from "../utils/ApiError";
 import { transporter } from "../config/mailer";
 import { previewReportEmail, sendReportEmails } from "../services/email.service";
@@ -14,21 +20,24 @@ const MONTHS = [
   "July", "August", "September", "October", "November", "December",
 ];
 
+async function currentRules(): Promise<Rules> {
+  const s = await getSettings();
+  return {
+    lateAfter: s.lateAfter,
+    shortLeaveArrivalFrom: s.shortLeaveArrivalFrom,
+    shortLeaveArrivalUntil: s.shortLeaveArrivalUntil,
+    earlyCheckoutBefore: s.earlyCheckoutBefore,
+    checkoutOnlyCutoff: s.checkoutOnlyCutoff,
+    weeklyOffDays: [...s.weeklyOffDays],
+  };
+}
+
 // POST /api/reports   (multipart/form-data: file = the .xls, title = optional)
 export async function createReport(req: Request, res: Response) {
   if (!req.file) throw new ApiError(400, 'Please upload the Excel file (form-data field "file")');
 
   const parsed = parseAttendanceFile(req.file.buffer);
-  const [settings, employees] = await Promise.all([getSettings(), Employee.find()]);
-
-  const rules: Rules = {
-    lateAfter: settings.lateAfter,
-    shortLeaveArrivalFrom: settings.shortLeaveArrivalFrom,
-    shortLeaveArrivalUntil: settings.shortLeaveArrivalUntil,
-    earlyCheckoutBefore: settings.earlyCheckoutBefore,
-    checkoutOnlyCutoff: settings.checkoutOnlyCutoff,
-    weeklyOffDays: [...settings.weeklyOffDays],
-  };
+  const [rules, employees] = await Promise.all([currentRules(), Employee.find()]);
 
   const built = buildReport(parsed, employees, rules);
   const { title } = req.body as CreateReportInput;
@@ -112,4 +121,40 @@ export async function sendEmails(req: Request, res: Response) {
 export async function previewEmail(req: Request, res: Response) {
   const { html } = await previewReportEmail(String(req.params.id), String(req.params.employeeId));
   res.type("html").send(html);
+}
+
+// what makes two saved days "the same" for the purpose of detecting changes
+const dayKey = (d: DayResult) =>
+  `${d.checkIn ?? ""}|${d.checkOut ?? ""}|${d.statuses.join(",")}|${d.note ?? ""}`;
+
+// POST /api/reports/:id/recalculate
+export async function recalculateReport(req: Request, res: Response) {
+  const report = await Report.findById(req.params.id);
+  if (!report) throw new ApiError(404, "Report not found");
+
+  const rules = await currentRules();
+  const plain = report.toObject();
+
+  let changedEmployees = 0;
+  let emailsReset = 0;
+
+  const records = plain.records.map((rec) => {
+    const oldDays = rec.days as unknown as DayResult[];
+    const days = recalculateDays(oldDays, rules);
+    const summary = summarize(days);
+
+    if (!days.some((d, i) => dayKey(d) !== dayKey(oldDays[i]))) return { ...rec, days, summary };
+
+    changedEmployees++;
+    let email = rec.email;
+    if (email?.status === "sent") {
+      emailsReset++; // their sent email is now out of date, so mark it unsent
+      email = { status: "pending" };
+    }
+    return { ...rec, days, summary, email };
+  });
+
+  await Report.updateOne({ _id: report._id }, { $set: { records, rulesSnapshot: rules } });
+
+  res.json({ report: await Report.findById(report._id), changedEmployees, emailsReset });
 }
