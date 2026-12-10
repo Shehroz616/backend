@@ -14,6 +14,7 @@ import { ApiError } from "../utils/ApiError";
 import { transporter } from "../config/mailer";
 import { previewReportEmail, sendReportEmails } from "../services/email.service";
 import { CreateReportInput, SendEmailsInput } from "../schemas/report.schema";
+import { buildReportWorkbook, ExportReport } from "../services/export.service";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -157,4 +158,17 @@ export async function recalculateReport(req: Request, res: Response) {
   await Report.updateOne({ _id: report._id }, { $set: { records, rulesSnapshot: rules } });
 
   res.json({ report: await Report.findById(report._id), changedEmployees, emailsReset });
+}
+
+// GET /api/reports/:id/export
+export async function exportReport(req: Request, res: Response) {
+  const report = await Report.findById(req.params.id);
+  if (!report) throw new ApiError(404, "Report not found");
+
+  const buffer = await buildReportWorkbook(report.toObject() as unknown as ExportReport);
+  const filename = `attendance-${report.year}-${String(report.month).padStart(2, "0")}.xlsx`;
+
+  res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  res.send(buffer);
 }

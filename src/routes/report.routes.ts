@@ -8,6 +8,7 @@ import {
   previewEmail,
   verifyEmailConnection,
   recalculateReport,
+  exportReport,
 } from "../controllers/report.controller";
 import { uploadExcel } from "../middlewares/upload";
 import { validate } from "../middlewares/validate";
@@ -40,5 +41,6 @@ router.post(
   sendEmails
 );
 router.post("/:id/recalculate", validate({ params: idParamSchema }), recalculateReport);
+router.get("/:id/export", validate({ params: idParamSchema }), exportReport);
 
 export default router;
