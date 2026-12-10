@@ -8,6 +8,7 @@ const dayRecordSchema = new Schema(
     checkIn: { type: String, default: null }, // "HH:mm"
     checkOut: { type: String, default: null }, // "HH:mm"
     statuses: { type: [String], enum: DAY_STATUSES, default: [] }, // a day can be both late AND short leave
+    note: { type: String }, // e.g. "Missing check-in"
   },
   { _id: false }
 );
@@ -45,6 +46,8 @@ const reportSchema = new Schema(
     records: { type: [employeeReportSchema], default: [] },
     // People in the Excel file whose machine ID doesn't match any employee in the system
     unmatched: { type: [{ machineId: String, name: String, _id: false }], default: [] },
+        // Active employees in the system who don't appear in the Excel file at all
+    missingFromFile: { type: [{ machineId: String, name: String, _id: false }], default: [] },
   },
   { timestamps: true }
 );

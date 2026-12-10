@@ -1,6 +1,7 @@
 import { Router } from "express";
 import employeeRoutes from "./employee.routes";
 import settingsRoutes from "./settings.routes";
+import reportRoutes from "./report.routes";
 
 const router = Router();
 
@@ -12,5 +13,6 @@ router.use("/employees", employeeRoutes);
 router.use("/settings", settingsRoutes);
 
 // report routes get mounted here in step 4
+router.use("/reports", reportRoutes);
 
 export default router;

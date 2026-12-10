@@ -1,14 +1,18 @@
 import { z } from "zod";
 import { objectIdSchema } from "./employee.schema";
 
-// text fields sent alongside the uploaded Excel file
 export const createReportBodySchema = z.object({
   title: z.string().trim().min(1).max(100).optional(),
 });
 
-// omit employeeIds to email everyone in the report
-export const sendEmailsBodySchema = z.object({
-  employeeIds: z.array(objectIdSchema).optional(),
+// body may be empty: no employeeIds = everyone who hasn't been emailed yet
+export const sendEmailsBodySchema = z
+  .object({ employeeIds: z.array(objectIdSchema).min(1).optional() })
+  .default({});
+
+export const reportEmployeeParamsSchema = z.object({
+  id: objectIdSchema,
+  employeeId: objectIdSchema,
 });
 
 export type CreateReportInput = z.infer<typeof createReportBodySchema>;
