@@ -11,6 +11,9 @@ const envSchema = z.object({
   SMTP_USER: z.string().min(1),
   SMTP_PASS: z.string().min(1),
   MAIL_FROM: z.string().min(1),
+  SLACK_BOT_TOKEN: z.string().optional().transform((v) => v || undefined),
+  SLACK_LEAVE_CHANNEL_ID: z.string().optional().transform((v) => v || undefined),
+  TIMEZONE: z.string().default("Asia/Karachi"),
 });
 
 const parsed = envSchema.safeParse(process.env);

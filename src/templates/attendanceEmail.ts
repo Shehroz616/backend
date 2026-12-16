@@ -14,6 +14,7 @@ type FlagStatus = Exclude<DayStatus, "present" | "off">;
 const STATUS_STYLE: Record<FlagStatus, { label: string; color: string; bg: string }> = {
   late: { label: "Late", color: "#92400e", bg: "#fef3c7" },
   absent: { label: "Absent", color: "#991b1b", bg: "#fee2e2" },
+  leave: { label: "Leave", color: "#5b21b6", bg: "#ede9fe" },
   warning: { label: "Warning", color: "#9a3412", bg: "#ffedd5" },
   short_leave: { label: "Short leave", color: "#1e40af", bg: "#dbeafe" },
 };
@@ -45,7 +46,7 @@ export function buildAttendanceEmail({ name, month, year, summary, days, rules }
   });
   const subject = `Attendance Report – ${monthLabel}`;
   const issues = days.filter((d) => flagsOf(d).length > 0);
-  const workingDays = summary.present + summary.absent;
+  const workingDays = summary.present + summary.absent + (summary.leave ?? 0);
 
   const stat = (label: string, value: number, color: string) =>
     `<td align="center" style="padding:12px 6px;border:1px solid #e5e7eb;">` +
@@ -92,6 +93,7 @@ export function buildAttendanceEmail({ name, month, year, summary, days, rules }
           ${stat("Days attended", summary.present, "#065f46")}
           ${stat("Late", summary.late, "#92400e")}
           ${stat("Absent", summary.absent, "#991b1b")}
+          ${stat("Leave", summary.leave ?? 0, "#5b21b6")}
           ${stat("Short leave", summary.shortLeave, "#1e40af")}
           ${stat("Warnings", summary.warning, "#9a3412")}
         </tr></table>
@@ -102,6 +104,7 @@ export function buildAttendanceEmail({ name, month, year, summary, days, rules }
           or check-out before ${rules.earlyCheckoutBefore}.
           Warning = a check-in or check-out is missing.
           Absent = no attendance recorded on a working day.
+          Leave = an absence you informed us about.
         </p>
         <p style="margin:16px 0 0;font-size:13px;">If you think any entry is incorrect, please let HR know.</p>
       </td></tr>

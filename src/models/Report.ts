@@ -1,6 +1,6 @@
 import { Schema, model, InferSchemaType } from "mongoose";
 
-export const DAY_STATUSES = ["present", "late", "absent", "warning", "short_leave", "off"] as const;
+export const DAY_STATUSES = ["present", "late", "absent", "leave", "warning", "short_leave", "off"] as const;
 
 const dayRecordSchema = new Schema(
   {
@@ -23,6 +23,7 @@ const employeeReportSchema = new Schema(
       present: { type: Number, default: 0 },
       late: { type: Number, default: 0 },
       absent: { type: Number, default: 0 },
+      leave: { type: Number, default: 0 },
       warning: { type: Number, default: 0 },
       shortLeave: { type: Number, default: 0 },
       off: { type: Number, default: 0 },

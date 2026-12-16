@@ -9,12 +9,15 @@ import {
   summarize,
   DayResult,
   Rules,
+  DEFAULT_CREDITS,
+  LeaveMap
 } from "../services/attendanceEngine.service";
 import { ApiError } from "../utils/ApiError";
 import { transporter } from "../config/mailer";
 import { previewReportEmail, sendReportEmails } from "../services/email.service";
 import { CreateReportInput, SendEmailsInput } from "../schemas/report.schema";
 import { buildReportWorkbook, ExportReport } from "../services/export.service";
+import { loadLeaveMap } from "../services/leave.service";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -30,6 +33,7 @@ async function currentRules(): Promise<Rules> {
     earlyCheckoutBefore: s.earlyCheckoutBefore,
     checkoutOnlyCutoff: s.checkoutOnlyCutoff,
     weeklyOffDays: [...s.weeklyOffDays],
+    credits: { ...DEFAULT_CREDITS, ...(s.toObject().credits ?? {}) },
   };
 }
 
@@ -38,9 +42,13 @@ export async function createReport(req: Request, res: Response) {
   if (!req.file) throw new ApiError(400, 'Please upload the Excel file (form-data field "file")');
 
   const parsed = parseAttendanceFile(req.file.buffer);
-  const [rules, employees] = await Promise.all([currentRules(), Employee.find()]);
+    const [rules, employees, leaves] = await Promise.all([
+    currentRules(),
+    Employee.find(),
+    loadLeaveMap(parsed.dates[0], parsed.dates[parsed.dates.length - 1]),
+  ]);
 
-  const built = buildReport(parsed, employees, rules);
+  const built = buildReport(parsed, employees, rules, leaves);
   const { title } = req.body as CreateReportInput;
 
   const report = await Report.create({
@@ -136,12 +144,17 @@ export async function recalculateReport(req: Request, res: Response) {
   const rules = await currentRules();
   const plain = report.toObject();
 
+  const allDates = plain.records.flatMap((r) => r.days.map((d) => d.date)).sort();
+  const leaves: LeaveMap = allDates.length
+    ? await loadLeaveMap(allDates[0], allDates[allDates.length - 1])
+    : new Map();
+
   let changedEmployees = 0;
   let emailsReset = 0;
 
   const records = plain.records.map((rec) => {
     const oldDays = rec.days as unknown as DayResult[];
-    const days = recalculateDays(oldDays, rules);
+    const days = recalculateDays(oldDays, rules, leaves.get(String(rec.employee)));
     const summary = summarize(days);
 
     if (!days.some((d, i) => dayKey(d) !== dayKey(oldDays[i]))) return { ...rec, days, summary };

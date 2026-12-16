@@ -5,6 +5,7 @@ import { Employee } from "../models/Employee";
 import { EMPLOYEE_DIR } from "../middlewares/upload";
 import { ApiError } from "../utils/ApiError";
 import { CreateEmployeeInput, UpdateEmployeeInput } from "../schemas/employee.schema";
+import { Leave } from "../models/Leave";
 
 const imageUrl = (filename: string) => `/uploads/employees/${filename}`;
 
@@ -86,6 +87,7 @@ export async function updateEmployee(req: Request, res: Response) {
 export async function deleteEmployee(req: Request, res: Response) {
   const employee = await Employee.findByIdAndDelete(req.params.id);
   if (!employee) throw new ApiError(404, "Employee not found");
+  await Leave.deleteMany({ employee: employee._id });
   await removeStoredImage(employee.image);
   res.json({ message: "Employee deleted" });
 }

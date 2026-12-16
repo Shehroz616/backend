@@ -2,6 +2,17 @@ import { ApiError } from "../utils/ApiError";
 import { isAfter, isBefore, isAtOrAfter, weekdayOf } from "../utils/time";
 import { ParsedSheet, normalizeMachineId } from "./excelParser.service";
 
+export interface CreditRules {
+  total: number; // credits every employee gets per month
+  late: number; // deducted per late day
+  shortLeave: number; // deducted per short-leave day
+  absent: number; // deducted per absent day
+  leave: number; // deducted per approved-leave day
+  warning: number; // deducted per warning day (0 = nothing)
+}
+
+export const DEFAULT_CREDITS: CreditRules = { total: 6, late: 1, shortLeave: 2, absent: 8, leave: 4, warning: 0 };
+
 export interface Rules {
   lateAfter: string;
   shortLeaveArrivalFrom: string;
@@ -9,9 +20,10 @@ export interface Rules {
   earlyCheckoutBefore: string;
   checkoutOnlyCutoff: string;
   weeklyOffDays: number[];
+  credits: CreditRules;
 }
 
-export type DayStatus = "present" | "late" | "absent" | "warning" | "short_leave" | "off";
+export type DayStatus = "present" | "late" | "absent" | "leave" | "warning" | "short_leave" | "off";
 
 export interface DayResult {
   date: string;
@@ -25,6 +37,7 @@ export interface Summary {
   present: number; // days attended (includes late / short leave / warning days)
   late: number;
   absent: number;
+  leave: number;
   warning: number;
   shortLeave: number;
   off: number;
@@ -38,8 +51,11 @@ export interface EmployeeLike {
   isActive: boolean;
 }
 
+/** employee _id -> the "YYYY-MM-DD" days on which they have an approved leave */
+export type LeaveMap = Map<string, Set<string>>;
+
 /** Applies the rules to ONE employee on ONE day. `times` are all valid punches that day. */
-export function evaluateDay(date: string, times: string[], rules: Rules): DayResult {
+export function evaluateDay(date: string, times: string[], rules: Rules, onLeave = false): DayResult {
   const sorted = [...times].sort(); // zero-padded HH:mm sorts correctly as text
   let checkIn: string | null = null;
   let checkOut: string | null = null;
@@ -63,7 +79,8 @@ export function evaluateDay(date: string, times: string[], rules: Rules): DayRes
     return { date, checkIn, checkOut, statuses: ["off"] };
   }
   if (sorted.length === 0) {
-    return { date, checkIn: null, checkOut: null, statuses: ["absent"] };
+    // no punches on a working day: an approved leave turns the absence into a leave
+    return { date, checkIn: null, checkOut: null, statuses: [onLeave ? "leave" : "absent"] };
   }
 
   const flags = new Set<DayStatus>();
@@ -84,10 +101,11 @@ export function evaluateDay(date: string, times: string[], rules: Rules): DayRes
 }
 
 export function summarize(days: DayResult[]): Summary {
-  const s: Summary = { present: 0, late: 0, absent: 0, warning: 0, shortLeave: 0, off: 0 };
+  const s: Summary = { present: 0, late: 0, absent: 0, leave: 0, warning: 0, shortLeave: 0, off: 0 };
   for (const d of days) {
     if (d.statuses.includes("off")) s.off++;
     else if (d.statuses.includes("absent")) s.absent++;
+    else if (d.statuses.includes("leave")) s.leave++;
     else {
       s.present++;
       if (d.statuses.includes("late")) s.late++;
@@ -98,7 +116,12 @@ export function summarize(days: DayResult[]): Summary {
   return s;
 }
 
-export function buildReport(parsed: ParsedSheet, employees: EmployeeLike[], rules: Rules) {
+export function buildReport(
+  parsed: ParsedSheet,
+  employees: EmployeeLike[],
+  rules: Rules,
+  leaves: LeaveMap = new Map()
+) {
   const months = new Set(parsed.dates.map((d) => d.slice(0, 7)));
   if (months.size > 1) {
     throw new ApiError(400, "This file covers more than one month. Export one month at a time.");
@@ -125,7 +148,10 @@ export function buildReport(parsed: ParsedSheet, employees: EmployeeLike[], rule
     }
     if (!employee.isActive) continue;
 
-    const days = dates.map((date) => evaluateDay(date, row.punches[date] ?? [], rules));
+    const leaveDays = leaves.get(String(employee._id));
+    const days = dates.map((date) =>
+      evaluateDay(date, row.punches[date] ?? [], rules, leaveDays?.has(date) ?? false)
+    );
     records.push({
       employee: employee._id,
       machineId: employee.machineId,
@@ -143,9 +169,31 @@ export function buildReport(parsed: ParsedSheet, employees: EmployeeLike[], rule
   return { month, year, records, unmatched, missingFromFile };
 }
 
-/** Re-applies rules to days that were saved earlier (only first/last punch matter to evaluateDay). */
-export function recalculateDays(days: DayResult[], rules: Rules): DayResult[] {
+/** Re-applies rules (and approved leaves) to days that were saved earlier. */
+export function recalculateDays(days: DayResult[], rules: Rules, leaveDays?: Set<string>): DayResult[] {
   return days.map((d) =>
-    evaluateDay(d.date, [d.checkIn, d.checkOut].filter((t): t is string => !!t), rules)
+    evaluateDay(
+      d.date,
+      [d.checkIn, d.checkOut].filter((t): t is string => !!t),
+      rules,
+      leaveDays?.has(d.date) ?? false
+    )
   );
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Credits deducted for one day (a day that is both late and short leave pays for both). */
+export function creditsForDay(statuses: DayStatus[], c: CreditRules): number {
+  let used = 0;
+  if (statuses.includes("late")) used += c.late;
+  if (statuses.includes("short_leave")) used += c.shortLeave;
+  if (statuses.includes("absent")) used += c.absent;
+  if (statuses.includes("leave")) used += c.leave;
+  if (statuses.includes("warning")) used += c.warning;
+  return round2(used);
+}
+
+export function creditsUsed(days: DayResult[], c: CreditRules): number {
+  return round2(days.reduce((total, d) => total + creditsForDay(d.statuses, c), 0));
 }

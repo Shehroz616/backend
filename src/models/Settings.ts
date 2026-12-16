@@ -8,6 +8,14 @@ const settingsSchema = new Schema(
     earlyCheckoutBefore: { type: String, default: "16:30" }, // check-out before this = Short Leave
     checkoutOnlyCutoff: { type: String, default: "12:00" }, // lone punch at/after this = it's a check-out → Warning
     weeklyOffDays: { type: [Number], default: [0, 6] }, // 0 = Sunday ... 6 = Saturday
+    credits: {
+      total: { type: Number, default: 6, min: 0 },
+      late: { type: Number, default: 1, min: 0 },
+      shortLeave: { type: Number, default: 2, min: 0 },
+      absent: { type: Number, default: 8, min: 0 },
+      leave: { type: Number, default: 4, min: 0 },
+      warning: { type: Number, default: 0, min: 0 },
+    },
   },
   { timestamps: true }
 );
