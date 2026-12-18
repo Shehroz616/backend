@@ -9,9 +9,10 @@ export interface CreditRules {
   absent: number; // deducted per absent day
   leave: number; // deducted per approved-leave day
   warning: number; // deducted per warning day (0 = nothing)
+  noReport: number; // deducted per attended day without a daily report in Slack
 }
 
-export const DEFAULT_CREDITS: CreditRules = { total: 6, late: 1, shortLeave: 2, absent: 8, leave: 4, warning: 0 };
+export const DEFAULT_CREDITS: CreditRules = { total: 6, late: 1, shortLeave: 2, absent: 8, leave: 4, warning: 0, noReport: 1 };
 
 export interface Rules {
   lateAfter: string;
@@ -23,7 +24,7 @@ export interface Rules {
   credits: CreditRules;
 }
 
-export type DayStatus = "present" | "late" | "absent" | "leave" | "warning" | "short_leave" | "off";
+export type DayStatus = "present" | "late" | "absent" | "leave" | "warning" | "short_leave" | "no_report" | "off";
 
 export interface DayResult {
   date: string;
@@ -40,6 +41,7 @@ export interface Summary {
   leave: number;
   warning: number;
   shortLeave: number;
+  noReport: number;
   off: number;
 }
 
@@ -54,8 +56,27 @@ export interface EmployeeLike {
 /** employee _id -> the "YYYY-MM-DD" days on which they have an approved leave */
 export type LeaveMap = Map<string, Set<string>>;
 
+/**
+ * Who posted a daily report on which day.
+ * `covered` = days on which at least one employee posted. A day nobody posted on (holiday, Slack outage,
+ * history no longer available) is never held against anyone.
+ */
+export interface ReportCheck {
+  covered: Set<string>;
+  posts: Map<string, Set<string>>; // employee _id -> days they posted
+}
+
+export const missingReport = (check: ReportCheck | undefined, employeeId: string, date: string) =>
+  !!check && check.covered.has(date) && !check.posts.get(employeeId)?.has(date);
+
 /** Applies the rules to ONE employee on ONE day. `times` are all valid punches that day. */
-export function evaluateDay(date: string, times: string[], rules: Rules, onLeave = false): DayResult {
+export function evaluateDay(
+  date: string,
+  times: string[],
+  rules: Rules,
+  onLeave = false,
+  reportMissing = false
+): DayResult {
   const sorted = [...times].sort(); // zero-padded HH:mm sorts correctly as text
   let checkIn: string | null = null;
   let checkOut: string | null = null;
@@ -96,12 +117,13 @@ export function evaluateDay(date: string, times: string[], rules: Rules, onLeave
   if (checkOut && isBefore(checkOut, rules.earlyCheckoutBefore)) {
     flags.add("short_leave"); // left before 16:30
   }
+  if (reportMissing) flags.add("no_report"); // attended, but no daily report in Slack
 
   return { date, checkIn, checkOut, statuses: flags.size ? [...flags] : ["present"], note };
 }
 
 export function summarize(days: DayResult[]): Summary {
-  const s: Summary = { present: 0, late: 0, absent: 0, leave: 0, warning: 0, shortLeave: 0, off: 0 };
+  const s: Summary = { present: 0, late: 0, absent: 0, leave: 0, warning: 0, shortLeave: 0, noReport: 0, off: 0 };
   for (const d of days) {
     if (d.statuses.includes("off")) s.off++;
     else if (d.statuses.includes("absent")) s.absent++;
@@ -111,6 +133,7 @@ export function summarize(days: DayResult[]): Summary {
       if (d.statuses.includes("late")) s.late++;
       if (d.statuses.includes("warning")) s.warning++;
       if (d.statuses.includes("short_leave")) s.shortLeave++;
+      if (d.statuses.includes("no_report")) s.noReport++;
     }
   }
   return s;
@@ -120,7 +143,8 @@ export function buildReport(
   parsed: ParsedSheet,
   employees: EmployeeLike[],
   rules: Rules,
-  leaves: LeaveMap = new Map()
+  leaves: LeaveMap = new Map(),
+  reportCheck?: ReportCheck
 ) {
   const months = new Set(parsed.dates.map((d) => d.slice(0, 7)));
   if (months.size > 1) {
@@ -148,9 +172,10 @@ export function buildReport(
     }
     if (!employee.isActive) continue;
 
-    const leaveDays = leaves.get(String(employee._id));
+    const id = String(employee._id);
+    const leaveDays = leaves.get(id);
     const days = dates.map((date) =>
-      evaluateDay(date, row.punches[date] ?? [], rules, leaveDays?.has(date) ?? false)
+      evaluateDay(date, row.punches[date] ?? [], rules, leaveDays?.has(date) ?? false, missingReport(reportCheck, id, date))
     );
     records.push({
       employee: employee._id,
@@ -170,13 +195,19 @@ export function buildReport(
 }
 
 /** Re-applies rules (and approved leaves) to days that were saved earlier. */
-export function recalculateDays(days: DayResult[], rules: Rules, leaveDays?: Set<string>): DayResult[] {
+export function recalculateDays(
+  days: DayResult[],
+  rules: Rules,
+  leaveDays?: Set<string>,
+  reportMissing?: (date: string) => boolean
+): DayResult[] {
   return days.map((d) =>
     evaluateDay(
       d.date,
       [d.checkIn, d.checkOut].filter((t): t is string => !!t),
       rules,
-      leaveDays?.has(d.date) ?? false
+      leaveDays?.has(d.date) ?? false,
+      reportMissing?.(d.date) ?? false
     )
   );
 }
@@ -191,6 +222,7 @@ export function creditsForDay(statuses: DayStatus[], c: CreditRules): number {
   if (statuses.includes("absent")) used += c.absent;
   if (statuses.includes("leave")) used += c.leave;
   if (statuses.includes("warning")) used += c.warning;
+  if (statuses.includes("no_report")) used += c.noReport;
   return round2(used);
 }
 

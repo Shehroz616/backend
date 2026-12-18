@@ -47,7 +47,7 @@ export function localDate(ts: string, timeZone: string): string {
   );
 }
 
-const isUserMessage = (m: SlackMessage) => !!m.user && !!m.text && !m.bot_id && !m.subtype;
+export const isUserMessage = (m: SlackMessage) => !!m.user && !!m.text && !m.bot_id && !m.subtype;
 
 /** Pure step: turns channel messages into leave drafts (no database or Slack calls). */
 export function draftLeaves(
@@ -106,13 +106,19 @@ export function draftLeaves(
   return { drafts, skipped, ignored };
 }
 
-async function fetchHistory(client: WebClient, channel: string, oldestMs: number): Promise<SlackMessage[]> {
+export async function fetchHistory(
+  client: WebClient,
+  channel: string,
+  oldestMs: number,
+  latestMs?: number
+): Promise<SlackMessage[]> {
   const out: SlackMessage[] = [];
   let cursor: string | undefined;
   for (let page = 0; page < 30; page++) {
     const res = await client.conversations.history({
       channel,
       oldest: String(oldestMs / 1000),
+      ...(latestMs ? { latest: String(latestMs / 1000) } : {}),
       limit: 200,
       cursor,
     });
@@ -123,7 +129,7 @@ async function fetchHistory(client: WebClient, channel: string, oldestMs: number
   return out;
 }
 
-function toApiError(err: unknown): ApiError {
+export function toApiError(err: unknown): ApiError {
   if (err instanceof ApiError) return err;
   const data = (err as { data?: { error?: string; needed?: string } })?.data;
   switch (data?.error) {
@@ -144,6 +150,21 @@ function toApiError(err: unknown): ApiError {
     default:
       return new ApiError(502, `Slack error: ${data?.error ?? (err instanceof Error ? err.message : "unknown error")}`);
   }
+}
+
+/** Slack user id -> lower-case email, for the given users. */
+export async function resolveSlackEmails(client: WebClient, userIds: string[]): Promise<Map<string, string>> {
+  const emails = new Map<string, string>();
+  for (const id of userIds) {
+    try {
+      const res = await client.users.info({ user: id });
+      const email = res.user?.profile?.email;
+      if (email) emails.set(id, email.toLowerCase());
+    } catch (err) {
+      if ((err as { data?: { error?: string } })?.data?.error !== "user_not_found") throw err;
+    }
+  }
+  return emails;
 }
 
 let syncing = false;

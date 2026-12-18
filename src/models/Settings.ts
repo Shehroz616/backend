@@ -15,6 +15,7 @@ const settingsSchema = new Schema(
       absent: { type: Number, default: 8, min: 0 },
       leave: { type: Number, default: 4, min: 0 },
       warning: { type: Number, default: 0, min: 0 },
+      noReport: { type: Number, default: 1, min: 0 },
     },
   },
   { timestamps: true }

@@ -14,6 +14,11 @@ const envSchema = z.object({
   SLACK_BOT_TOKEN: z.string().optional().transform((v) => v || undefined),
   SLACK_LEAVE_CHANNEL_ID: z.string().optional().transform((v) => v || undefined),
   TIMEZONE: z.string().default("Asia/Karachi"),
+  SLACK_REPORT_CHANNEL_ID: z.string().optional().transform((v) => v || undefined),
+  JWT_SECRET: z.string().min(32, "JWT_SECRET must be at least 32 characters"),
+  SESSION_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  COOKIE_SECURE: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).optional()),
+  TRUST_PROXY: z.preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).optional()),
 });
 
 const parsed = envSchema.safeParse(process.env);

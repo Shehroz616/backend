@@ -1,6 +1,6 @@
 import { Schema, model, InferSchemaType } from "mongoose";
 
-export const DAY_STATUSES = ["present", "late", "absent", "leave", "warning", "short_leave", "off"] as const;
+export const DAY_STATUSES = ["present", "late", "absent", "leave", "warning", "short_leave", "no_report", "off"] as const;
 
 const dayRecordSchema = new Schema(
   {
@@ -27,6 +27,7 @@ const employeeReportSchema = new Schema(
       warning: { type: Number, default: 0 },
       shortLeave: { type: Number, default: 0 },
       off: { type: Number, default: 0 },
+      noReport: { type: Number, default: 0 },
     },
     email: {
       status: { type: String, enum: ["pending", "sent", "failed"], default: "pending" },
@@ -47,6 +48,7 @@ const reportSchema = new Schema(
     records: { type: [employeeReportSchema], default: [] },
     // People in the Excel file whose machine ID doesn't match any employee in the system
     unmatched: { type: [{ machineId: String, name: String, _id: false }], default: [] },
+    notices: { type: [String], default: [] }, // things the admin should know (e.g. Slack couldn't be read)
         // Active employees in the system who don't appear in the Excel file at all
     missingFromFile: { type: [{ machineId: String, name: String, _id: false }], default: [] },
   },

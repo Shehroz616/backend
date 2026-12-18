@@ -22,7 +22,7 @@ export interface ExportReport {
     name: string;
     machineId: string;
     days: DayResult[];
-    summary: Omit<Summary, "leave"> & { leave?: number };
+    summary: Omit<Summary, "leave" | "noReport"> & { leave?: number; noReport?: number };
     email?: { status?: string };
   }[];
   unmatched: { machineId: string; name: string }[];
@@ -36,6 +36,7 @@ const FILL: Record<DayStatus, string> = {
   leave: "FFEDE9FE",
   warning: "FFFFEDD5",
   short_leave: "FFDBEAFE",
+  no_report: "FFFCE7F3",
   off: "FFF1F5F9",
 };
 const LABEL: Record<DayStatus, string> = {
@@ -45,10 +46,11 @@ const LABEL: Record<DayStatus, string> = {
   leave: "Leave",
   warning: "Warning",
   short_leave: "Short leave",
+  no_report: "No report",
   off: "Off",
 };
-const CODE: Record<DayStatus, string> = { present: "P", late: "L", absent: "A", leave: "LV", warning: "W", short_leave: "S", off: "–" };
-const PRIORITY: DayStatus[] = ["absent", "leave", "warning", "short_leave", "late", "present", "off"];
+const CODE: Record<DayStatus, string> = { present: "P", late: "L", absent: "A", leave: "LV", warning: "W", short_leave: "S", no_report: "NR", off: "–" };
+const PRIORITY: DayStatus[] = ["absent", "leave", "warning", "short_leave", "late", "no_report", "present", "off"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 const primary = (statuses: DayStatus[]): DayStatus => PRIORITY.find((p) => statuses.includes(p)) ?? "present";
@@ -103,38 +105,39 @@ export async function buildReportWorkbook(report: ExportReport): Promise<Buffer>
 
   /* ---------------- Summary ---------------- */
   {
-    const COLS = 12;
+    const COLS = 13;
     const ws = wb.addWorksheet("Summary", { views: [{ state: "frozen", ySplit: 4 }] });
     addTitle(ws, `Attendance Report – ${monthName}`, subtitle, COLS);
 
     ws.mergeCells(3, 1, 3, COLS);
     ws.getCell(3, 1).value =
       `Credits: every employee starts with ${credits.total}. ` +
-      `Late −${credits.late} · Short leave −${credits.shortLeave} · Absent −${credits.absent} · Leave −${credits.leave} · Warning −${credits.warning}. ` +
+      `Late −${credits.late} · Short leave −${credits.shortLeave} · Absent −${credits.absent} · Leave −${credits.leave} · Warning −${credits.warning} · No daily report −${credits.noReport}. ` +
       `A negative balance means the employee is over their limit.`;
     ws.getCell(3, 1).font = { size: 10, italic: true, color: { argb: "FF6B7280" } };
 
     const header = ws.getRow(4);
     header.values = [
       "Employee", "Machine ID", "Working days", "Attended", "Late", "Absent", "Leave",
-      "Short leave", "Warnings", "Credits used", "Credits left", "Email",
+      "Short leave", "Warnings", "No report", "Credits used", "Credits left", "Email",
     ];
     styleHeaderRow(header);
-    [26, 12, 14, 11, 9, 9, 9, 13, 11, 13, 13, 12].forEach((w, i) => (ws.getColumn(i + 1).width = w));
+    [26, 12, 14, 11, 9, 9, 9, 13, 11, 11, 13, 13, 12].forEach((w, i) => (ws.getColumn(i + 1).width = w));
 
     const emailLabel = (s?: string) => (s === "sent" ? "Sent" : s === "failed" ? "Failed" : "Not sent");
-    const totals = { work: 0, present: 0, late: 0, absent: 0, leave: 0, shortLeave: 0, warning: 0, used: 0 };
+    const totals = { work: 0, present: 0, late: 0, absent: 0, leave: 0, shortLeave: 0, warning: 0, noReport: 0, used: 0 };
 
     report.records.forEach((r, i) => {
       const s = r.summary;
       const leaveDays = s.leave ?? 0;
+      const noReportDays = s.noReport ?? 0;
       const used = creditsUsed(r.days, credits);
       const left = round2(credits.total - used);
 
       const row = ws.getRow(5 + i);
       row.values = [
         r.name, r.machineId, s.present + s.absent + leaveDays, s.present, s.late, s.absent, leaveDays,
-        s.shortLeave, s.warning, used, left, emailLabel(r.email?.status),
+        s.shortLeave, s.warning, noReportDays, used, left, emailLabel(r.email?.status),
       ];
       row.eachCell((c, col) => {
         c.border = thin;
@@ -145,8 +148,9 @@ export async function buildReportWorkbook(report: ExportReport): Promise<Buffer>
       if (leaveDays) row.getCell(7).fill = solid(FILL.leave);
       if (s.shortLeave) row.getCell(8).fill = solid(FILL.short_leave);
       if (s.warning) row.getCell(9).fill = solid(FILL.warning);
+      if (noReportDays) row.getCell(10).fill = solid(FILL.no_report);
 
-      const leftCell = row.getCell(11);
+      const leftCell = row.getCell(12);
       leftCell.font = { bold: true, color: { argb: left < 0 ? "FF991B1B" : "FF065F46" } };
       leftCell.fill = solid(left < 0 ? FILL.absent : FILL.present);
 
@@ -157,13 +161,14 @@ export async function buildReportWorkbook(report: ExportReport): Promise<Buffer>
       totals.leave += leaveDays;
       totals.shortLeave += s.shortLeave;
       totals.warning += s.warning;
+      totals.noReport += noReportDays;
       totals.used += used;
     });
 
     const totalRow = ws.getRow(5 + report.records.length);
     totalRow.values = [
       "Total", "", totals.work, totals.present, totals.late, totals.absent, totals.leave,
-      totals.shortLeave, totals.warning, round2(totals.used), "", "",
+      totals.shortLeave, totals.warning, totals.noReport, round2(totals.used), "", "",
     ];
     totalRow.eachCell({ includeEmpty: true }, (c, col) => {
       if (col > COLS) return;
@@ -185,7 +190,7 @@ export async function buildReportWorkbook(report: ExportReport): Promise<Buffer>
     addTitle(
       ws,
       `Attendance Calendar – ${monthName}`,
-      "P present · L late · A absent · LV leave · S short leave · W warning · – off day (combined, e.g. L+S, when a day has more than one)",
+      "P present · L late · A absent · LV leave · S short leave · W warning · NR no daily report · – off day (combined, e.g. L+S, when a day has more than one)",
       Math.max(lastCol, 2)
     );
 
@@ -273,6 +278,7 @@ export async function buildReportWorkbook(report: ExportReport): Promise<Buffer>
       ["Credits deducted per absent day", String(credits.absent)],
       ["Credits deducted per leave day", String(credits.leave)],
       ["Credits deducted per warning day", String(credits.warning)],
+      ["Credits deducted per missing daily report", String(credits.noReport)],
     ];
     rules.forEach(([k, v], i) => {
       ws.getCell(3 + i, 1).value = k;

@@ -10,7 +10,8 @@ import {
   DayResult,
   Rules,
   DEFAULT_CREDITS,
-  LeaveMap
+  LeaveMap,
+  missingReport
 } from "../services/attendanceEngine.service";
 import { ApiError } from "../utils/ApiError";
 import { transporter } from "../config/mailer";
@@ -18,6 +19,7 @@ import { previewReportEmail, sendReportEmails } from "../services/email.service"
 import { CreateReportInput, SendEmailsInput } from "../schemas/report.schema";
 import { buildReportWorkbook, ExportReport } from "../services/export.service";
 import { loadLeaveMap } from "../services/leave.service";
+import { prepareReportCheck } from "../services/dailyReport.service";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -42,13 +44,17 @@ export async function createReport(req: Request, res: Response) {
   if (!req.file) throw new ApiError(400, 'Please upload the Excel file (form-data field "file")');
 
   const parsed = parseAttendanceFile(req.file.buffer);
-    const [rules, employees, leaves] = await Promise.all([
+  const from = parsed.dates[0];
+  const to = parsed.dates[parsed.dates.length - 1];
+  const [rules, employees, leaves, daily] = await Promise.all([
     currentRules(),
     Employee.find(),
-    loadLeaveMap(parsed.dates[0], parsed.dates[parsed.dates.length - 1]),
+    loadLeaveMap(from, to),
+    prepareReportCheck(from, to),
   ]);
 
-  const built = buildReport(parsed, employees, rules, leaves);
+  const built = buildReport(parsed, employees, rules, leaves, daily.check);
+
   const { title } = req.body as CreateReportInput;
 
   const report = await Report.create({
@@ -60,6 +66,7 @@ export async function createReport(req: Request, res: Response) {
     records: built.records,
     unmatched: built.unmatched,
     missingFromFile: built.missingFromFile,
+    notices: daily.notices,
   });
 
   res.status(201).json(report);
@@ -148,13 +155,16 @@ export async function recalculateReport(req: Request, res: Response) {
   const leaves: LeaveMap = allDates.length
     ? await loadLeaveMap(allDates[0], allDates[allDates.length - 1])
     : new Map();
-
+  const daily = allDates.length
+    ? await prepareReportCheck(allDates[0], allDates[allDates.length - 1])
+    : undefined;
   let changedEmployees = 0;
   let emailsReset = 0;
 
   const records = plain.records.map((rec) => {
     const oldDays = rec.days as unknown as DayResult[];
-    const days = recalculateDays(oldDays, rules, leaves.get(String(rec.employee)));
+    const id = String(rec.employee);
+    const days = recalculateDays(oldDays, rules, leaves.get(id), (d) => missingReport(daily?.check, id, d));
     const summary = summarize(days);
 
     if (!days.some((d, i) => dayKey(d) !== dayKey(oldDays[i]))) return { ...rec, days, summary };
@@ -168,7 +178,10 @@ export async function recalculateReport(req: Request, res: Response) {
     return { ...rec, days, summary, email };
   });
 
-  await Report.updateOne({ _id: report._id }, { $set: { records, rulesSnapshot: rules } });
+  await Report.updateOne(
+    { _id: report._id },
+    { $set: { records, rulesSnapshot: rules, notices: daily?.notices ?? [] } }
+  );
 
   res.json({ report: await Report.findById(report._id), changedEmployees, emailsReset });
 }
