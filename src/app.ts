@@ -28,6 +28,12 @@ app.use(morgan("dev"));
 // uploads/temp is never served.
 app.use("/uploads/employees", express.static(path.join(process.cwd(), "uploads", "employees")));
 
+// API answers are private: never let a CDN or browser cache them
+app.use("/api", (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+
 app.use("/api", sameOriginOnly, routes);
 
 app.use((_req, _res, next) => next(new ApiError(404, "Route not found")));
