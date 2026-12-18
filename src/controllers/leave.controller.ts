@@ -8,9 +8,17 @@ import { isSlackConfigured, syncLeavesFromSlack } from "../services/slack.servic
 const populateEmployee = { path: "employee", select: "name machineId email image" };
 
 // GET /api/leaves?status=pending
+const LEAVE_STATUSES = ["pending", "approved", "rejected"] as const;
+type LeaveStatus = (typeof LEAVE_STATUSES)[number];
+
+// GET /api/leaves?status=pending
 export async function listLeaves(req: Request, res: Response) {
   const { status } = req.query;
-  const filter = typeof status === "string" ? { status } : {};
+  const filter =
+    typeof status === "string" && (LEAVE_STATUSES as readonly string[]).includes(status)
+      ? { status: status as LeaveStatus }
+      : {};
+
   const leaves = await Leave.find(filter)
     .populate(populateEmployee)
     .sort({ startDate: -1, createdAt: -1 });
